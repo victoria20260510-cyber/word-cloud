@@ -1078,7 +1078,7 @@ function calcFontSize(word, freq, minFreq, maxFreq) {
   const adv = isAdvanced(word);
   const baseMin = 36, baseMax = 60;
   let size = minFreq === maxFreq ? baseMin : lerp(freq, minFreq, maxFreq, baseMin, baseMax);
-  if (adv) size *= 1.4;
+  if (adv) size *= 2.8;
   return Math.round(size);
 }
 
