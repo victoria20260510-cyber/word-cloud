@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>分级词云诊断 · Interactive Word Cloud</title>
+<!-- 引入 Google Fonts：Noto Serif SC 用于中文/词云，Space Mono 用于数字/标签 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* ===== 全局 CSS 变量 ===== */
+:root {
+  --bg: #07090f;
+  --card-bg: rgba(15,18,28,0.97);
+  --gold: #F0B429;
+  --gold-dim: rgba(240,180,41,0.25);
+  --gold-glow: rgba(240,180,41,0.6);
+  --base-word: #4a5568;
+  --text-white: #e2e8f0;
+  --text-muted: #718096;
+  --red-flash: #f56565;
+  --border: rgba(240,180,41,0.2);
+  --font-serif: 'Noto Serif SC', serif;
+  --font-mono: 'Space Mono', monospace;
+}
+
+/* ===== 基础重置 ===== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text-white); font-family: var(--font-serif); }
+
+/* ===== 通用动画关键帧 ===== */
+@keyframes float-0 { 0%,100%{transform:translateY(0px) rotate(0deg)} 50%{transform:translateY(-8px) rotate(1deg)} }
+@keyframes float-1 { 0%,100%{transform:translateY(-4px) rotate(-1deg)} 50%{transform:translateY(6px) rotate(0.5deg)} }
+@keyframes float-2 { 0%,100%{transform:translateY(3px) rotate(0.8deg)} 50%{transform:translateY(-9px) rotate(-1deg)} }
+@keyframes float-3 { 0%,100%{transform:translateY(-6px) rotate(0deg)} 50%{transform:translateY(4px) rotate(1.2deg)} }
+@keyframes float-4 { 0%,100%{transform:translateY(2px) rotate(-0.5deg)} 50%{transform:translateY(-7px) rotate(0.8deg)} }
+@keyframes gold-pulse { 0%,100%{opacity:0.6; transform:scale(1)} 50%{opacity:1; transform:scale(1.3)} }
+@keyframes blink-red { 0%,100%{color:var(--red-flash); opacity:1} 50%{opacity:0.4} }
+@keyframes slide-up { from{transform:translateY(30px) scale(0.9); opacity:0} to{transform:translateY(0) scale(1); opacity:1} }
+@keyframes fly-in { from{transform:translate(var(--fx,0px),var(--fy,0px)) scale(0.3); opacity:0} to{transform:translate(0,0) scale(1); opacity:1} }
+@keyframes skeleton-shine { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
+@keyframes fade-in { from{opacity:0} to{opacity:1} }
+@keyframes banner-slide { from{transform:translateY(-100%)} to{transform:translateY(0)} }
+@keyframes pop-in { 0%{transform:scale(0.85); opacity:0} 60%{transform:scale(1.05)} 100%{transform:scale(1); opacity:1} }
+@keyframes particle-orbit { 0%{transform:rotate(var(--start-angle)) translateX(var(--orbit-r)) rotate(calc(-1*var(--start-angle)))} 100%{transform:rotate(calc(var(--start-angle)+360deg)) translateX(var(--orbit-r)) rotate(calc(-1*(var(--start-angle)+360deg)))} }
+
+/* ===== 词云画布层 ===== */
+#cloud-canvas {
+  position: fixed; inset: 0;
+  pointer-events: none; /* 词云容器不拦截事件 */
+  z-index: 10;
+}
+
+/* ===== 词云单词样式 ===== */
+.cloud-word {
+  position: absolute;
+  cursor: default;
+  white-space: nowrap;
+  font-family: var(--font-serif);
+  user-select: none;
+  transition: transform 0.2s ease, filter 0.2s ease;
+  pointer-events: auto; /* 单词可响应事件 */
+  will-change: transform;
+}
+
+/* 基础词样式：退到背景 */
+.cloud-word.basic {
+  color: var(--base-word);
+  font-weight: 700;
+  text-shadow: none;
+}
+
+/* 高阶词样式：金色发光焦点 */
+.cloud-word.advanced {
+  color: var(--gold);
+  font-weight: 900;
+  text-shadow:
+    0 0 10px rgba(240,180,41,0.8),
+    0 0 20px rgba(240,180,41,0.5),
+    0 0 40px rgba(240,180,41,0.3),
+    0 0 80px rgba(240,180,41,0.15);
+}
+.cloud-word.advanced:hover {
+  filter: brightness(1.3);
+  z-index: 50 !important;
+}
+
+/* 高阶词浮动动画（通过 data-float 属性控制） */
+.cloud-word.advanced[data-float="0"] { animation: float-0 var(--float-dur, 4s) ease-in-out infinite var(--float-delay, 0s); }
+.cloud-word.advanced[data-float="1"] { animation: float-1 var(--float-dur, 4s) ease-in-out infinite var(--float-delay, 0s); }
+.cloud-word.advanced[data-float="2"] { animation: float-2 var(--float-dur, 4s) ease-in-out infinite var(--float-delay, 0s); }
+.cloud-word.advanced[data-float="3"] { animation: float-3 var(--float-dur, 4s) ease-in-out infinite var(--float-delay, 0s); }
+.cloud-word.advanced[data-float="4"] { animation: float-4 var(--float-dur, 4s) ease-in-out infinite var(--float-delay, 0s); }
+
+/* 高阶词初始隐藏，等待揭示 */
+.cloud-word.advanced.hidden { opacity: 0; pointer-events: none; }
+
+/* 飞入动画 */
+.cloud-word.fly-in-anim {
+  animation: fly-in 0.5s cubic-bezier(0.34,1.56,0.64,1) forwards !important;
+}
+
+/* ===== 粒子点 ===== */
+.particle {
+  position: absolute;
+  width: 3px; height: 3px;
+  border-radius: 50%;
+  background: var(--gold);
+  pointer-events: none;
+  transform-origin: 0 0;
+  animation: particle-orbit var(--orbit-dur, 3s) linear infinite var(--orbit-delay, 0s);
+  opacity: 0.7;
+}
+
+/* ===== 教师端控制栏 ===== */
+#teacher-bar {
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  height: 72px;
+  background: var(--card-bg);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  z-index: 100;
+  backdrop-filter: blur(20px);
+}
+
+/* 控制按钮 */
+.ctrl-btn {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(240,180,41,0.08);
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.ctrl-btn:hover:not(:disabled) {
+  background: rgba(240,180,41,0.18);
+  border-color: var(--gold);
+  box-shadow: 0 0 12px rgba(240,180,41,0.3);
+}
+.ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctrl-btn.outline {
+  background: transparent;
+  border: 1px solid var(--gold);
+  color: var(--gold);
+  opacity: 0.7;
+}
+.ctrl-btn.danger { color: var(--red-flash); border-color: rgba(245,101,101,0.3); }
+.ctrl-btn.danger:hover { background: rgba(245,101,101,0.1); border-color: var(--red-flash); }
+
+/* ===== 右上角倒计时 ===== */
+#countdown-display {
+  position: fixed;
+  top: 24px; right: 200px;
+  font-family: var(--font-mono);
+  font-size: 52px;
+  font-weight: 700;
+  color: var(--gold);
+  z-index: 100;
+  transition: color 0.3s;
+  text-shadow: 0 0 20px rgba(240,180,41,0.4);
+  min-width: 80px;
+  text-align: right;
+}
+#countdown-display.urgent { animation: blink-red 0.5s ease-in-out infinite; color: var(--red-flash); }
+
+/* ===== 二维码区域（右下角） ===== */
+#qr-panel {
+  position: fixed;
+  bottom: 88px; right: 24px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  backdrop-filter: blur(20px);
+}
+#qr-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#qr-canvas {
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+#qr-url-text {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--gold);
+  word-break: break-all;
+  text-align: center;
+  max-width: 140px;
+  opacity: 0.8;
+}
+#qr-no-url {
+  font-family: var(--font-serif);
+  font-size: 11px;
+  color: var(--gold);
+  text-align: center;
+  max-width: 150px;
+  line-height: 1.5;
+}
+
+/* ===== 悬停卡片 ===== */
+#hover-card {
+  position: fixed;
+  width: 340px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 0;
+  z-index: 200;
+  display: none;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.8), 0 0 0 1px rgba(240,180,41,0.1);
+  animation: pop-in 0.35s cubic-bezier(0.34,1.56,0.64,1) forwards;
+  backdrop-filter: blur(30px);
+}
+.card-word-large {
+  font-family: var(--font-serif);
+  font-size: 36px;
+  font-weight: 900;
+  color: var(--gold);
+  padding: 20px 24px 4px;
+  text-shadow: 0 0 20px rgba(240,180,41,0.5);
+}
+.card-meaning {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  color: var(--text-white);
+  padding: 0 24px 16px;
+  opacity: 0.85;
+}
+/* 图片骨架屏 */
+.card-img-wrap {
+  width: 100%; height: 180px;
+  overflow: hidden;
+  position: relative;
+  background: #0f1220;
+}
+.card-img-skeleton {
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, #1a1f30 25%, rgba(240,180,41,0.1) 50%, #1a1f30 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shine 1.5s ease-in-out infinite;
+}
+.card-img-el {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  position: relative; z-index: 2;
+}
+.card-img-el.loaded { opacity: 1; }
+/* 朗读按钮 */
+.card-speak-btn {
+  margin: 14px 24px 20px;
+  height: 40px;
+  background: rgba(240,180,41,0.1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 0.08em;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.card-speak-btn:hover { background: rgba(240,180,41,0.2); border-color: var(--gold); }
+
+/* ===== 演示模式横幅 ===== */
+#demo-banner {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  background: rgba(240,180,41,0.12);
+  border-bottom: 1px solid rgba(240,180,41,0.3);
+  padding: 8px 16px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--gold);
+  z-index: 150;
+  text-align: center;
+  animation: banner-slide 0.4s ease;
+  letter-spacing: 0.05em;
+}
+
+/* ===== Firebase 配置弹窗 ===== */
+#config-modal {
+  position: fixed; inset: 0;
+  background: rgba(7,9,15,0.9);
+  z-index: 300;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(10px);
+}
+#config-modal.open { display: flex; }
+.config-panel {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 32px;
+  width: 420px;
+  max-width: 95vw;
+  animation: slide-up 0.3s ease;
+}
+.config-title {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--gold);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 20px;
+}
+.config-field { margin-bottom: 14px; }
+.config-field label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+  letter-spacing: 0.06em;
+}
+.config-field input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-white);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.config-field input:focus { border-color: var(--gold); }
+.config-actions { display: flex; gap: 10px; margin-top: 20px; }
+.config-save-btn {
+  flex: 1; height: 42px;
+  background: rgba(240,180,41,0.15);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.config-save-btn:hover { background: rgba(240,180,41,0.3); }
+.config-cancel-btn {
+  height: 42px; padding: 0 20px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.config-cancel-btn:hover { border-color: var(--text-muted); color: var(--text-white); }
+
+/* ===== 学生端样式 ===== */
+#student-view {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  height: 100vh;
+  padding: 0 24px;
+  overflow-y: auto;
+}
+#student-view.active { display: flex; }
+
+/* 学生端大倒计时 */
+#student-timer {
+  font-family: var(--font-mono);
+  font-size: clamp(100px, 30vw, 230px);
+  font-weight: 700;
+  color: var(--gold);
+  line-height: 1;
+  margin-top: 6vh;
+  text-shadow: 0 0 40px rgba(240,180,41,0.3);
+  transition: color 0.3s;
+  text-align: center;
+}
+#student-timer.urgent { animation: blink-red 0.5s ease-in-out infinite; color: var(--red-flash); }
+
+#student-hint {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  color: var(--text-muted);
+  margin-top: 12px;
+  text-align: center;
+}
+#student-status {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--gold);
+  opacity: 0.8;
+  margin-top: 8px;
+  text-align: center;
+  min-height: 18px;
+}
+
+/* 学生端输入区 */
+.student-input-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 24px;
+  width: 100%;
+  max-width: 400px;
+}
+#word-input {
+  flex: 1;
+  height: 48px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 16px;
+  color: var(--text-white);
+  font-family: var(--font-serif);
+  font-size: 18px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+#word-input:focus { border-color: var(--gold); }
+#word-input:disabled { opacity: 0.5; }
+
+#submit-btn {
+  height: 48px; padding: 0 20px;
+  background: rgba(240,180,41,0.15);
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+#submit-btn:hover:not(:disabled) { background: rgba(240,180,41,0.3); }
+#submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* 已提交词胶囊 */
+#submitted-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 20px;
+  max-width: 500px;
+  padding-bottom: 24px;
+}
+.tag-pill {
+  height: 32px;
+  padding: 0 14px;
+  background: rgba(240,180,41,0.12);
+  border: 1px solid rgba(240,180,41,0.3);
+  border-radius: 100px;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  display: flex; align-items: center;
+  animation: fade-in 0.3s ease;
+}
+#dup-warning {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--red-flash);
+  text-align: center;
+  margin-top: 6px;
+  min-height: 16px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+#dup-warning.show { opacity: 1; }
+
+/* 时间到全屏遮罩 */
+#time-up-overlay {
+  position: fixed; inset: 0;
+  background: rgba(7,9,15,0.97);
+  z-index: 500;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 16px;
+}
+#time-up-overlay.active { display: flex; }
+.time-up-text {
+  font-family: var(--font-serif);
+  font-size: clamp(28px, 6vw, 52px);
+  font-weight: 900;
+  color: var(--gold);
+  text-shadow: 0 0 30px rgba(240,180,41,0.5);
+  text-align: center;
+}
+.time-up-sub {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  color: var(--text-muted);
+}
+
+/* ===== 教师端学生人数角标 ===== */
+#student-count {
+  position: fixed;
+  top: 24px; left: 24px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  z-index: 100;
+  letter-spacing: 0.06em;
+}
+
+/* ===== 工具名标题（教师端左上） ===== */
+#tool-title {
+  position: fixed;
+  top: 24px; left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: rgba(240,180,41,0.4);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  z-index: 90;
+  pointer-events: none;
+}
+</style>
+</head>
+<body>
+
+<!-- ===== 工具名标题（仅教师端） ===== -->
+<div id="tool-title">分级词云诊断 · Interactive Word Cloud</div>
+
+<!-- ===== 演示模式横幅（Firebase 未配置时显示） ===== -->
+<div id="demo-banner" style="display:none">
+  ⚡ 演示模式（未连接 Firebase） · 教师端按 D 键随机添加演示词 · 点击右下角 ⚙ 填写 Firebase 配置
+</div>
+
+<!-- ===== 词云画布层（教师端） ===== -->
+<div id="cloud-canvas"></div>
+
+<!-- ===== 教师端倒计时（右上角） ===== -->
+<div id="countdown-display">--</div>
+
+<!-- ===== 学生人数 ===== -->
+<div id="student-count"></div>
+
+<!-- ===== 悬停卡片（教师端高阶词弹窗） ===== -->
+<div id="hover-card">
+  <div class="card-word-large" id="card-word"></div>
+  <div class="card-meaning" id="card-meaning"></div>
+  <div class="card-img-wrap">
+    <div class="card-img-skeleton" id="card-skeleton"></div>
+    <img class="card-img-el" id="card-img" src="" alt="" loading="lazy">
+  </div>
+  <button class="card-speak-btn" id="card-speak-btn">
+    <span>▶</span> <span>朗读发音</span>
+  </button>
+</div>
+
+<!-- ===== 二维码面板（教师端右下角） ===== -->
+<div id="qr-panel">
+  <div id="qr-label">📱 学生扫码进入</div>
+  <canvas id="qr-canvas" width="140" height="140"></canvas>
+  <div id="qr-url-text"></div>
+  <div id="qr-no-url" style="display:none"></div>
+</div>
+
+<!-- ===== 教师端底部控制栏 ===== -->
+<div id="teacher-bar">
+  <button class="ctrl-btn" id="btn-start">▶ 开始</button>
+  <button class="ctrl-btn" id="btn-reveal">✨ 揭示高阶词</button>
+  <button class="ctrl-btn danger" id="btn-clear">✕ 清空</button>
+  <button class="ctrl-btn" id="btn-config">⚙ 配置 Firebase</button>
+</div>
+
+<!-- ===== Firebase 配置弹窗 ===== -->
+<div id="config-modal">
+  <div class="config-panel">
+    <div class="config-title">⚙ Firebase 配置</div>
+    <div class="config-field"><label>apiKey</label><input type="text" id="cfg-apiKey" placeholder="AIza..."></div>
+    <div class="config-field"><label>authDomain</label><input type="text" id="cfg-authDomain" placeholder="your-app.firebaseapp.com"></div>
+    <div class="config-field"><label>databaseURL</label><input type="text" id="cfg-databaseURL" placeholder="https://your-app-default-rtdb.firebaseio.com"></div>
+    <div class="config-field"><label>projectId</label><input type="text" id="cfg-projectId" placeholder="your-app"></div>
+    <div class="config-field"><label>storageBucket</label><input type="text" id="cfg-storageBucket" placeholder="your-app.appspot.com"></div>
+    <div class="config-field"><label>messagingSenderId</label><input type="text" id="cfg-messagingSenderId" placeholder="123456789"></div>
+    <div class="config-field"><label>appId</label><input type="text" id="cfg-appId" placeholder="1:123:web:abc"></div>
+    <div class="config-actions">
+      <button class="config-save-btn" id="cfg-save">保存并重载</button>
+      <button class="config-cancel-btn" id="cfg-cancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 学生端视图 ===== -->
+<div id="student-view">
+  <div id="student-timer">--</div>
+  <div id="student-hint">输入做饭相关的英文动词</div>
+  <div id="student-status">计时未开始，请等待老师启动</div>
+  <div class="student-input-row">
+    <input type="text" id="word-input" placeholder="请输入单词…" autocapitalize="none" autocomplete="off" spellcheck="false">
+    <button id="submit-btn">提交</button>
+  </div>
+  <div id="dup-warning">已提交过了</div>
+  <div id="submitted-tags"></div>
+</div>
+
+<!-- ===== 时间到遮罩 ===== -->
+<div id="time-up-overlay">
+  <div class="time-up-text">⏱ 时间到！</div>
+  <div class="time-up-text">感谢参与</div>
+  <div class="time-up-sub">请抬头观看大屏</div>
+</div>
+
+<script>
+/* =========================================================
+   ██████╗  █████╗ ████████╗ █████╗     ██╗      █████╗ ██╗   ██╗███████╗██████╗ 
+   ██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗    ██║     ██╔══██╗╚██╗ ██╔╝██╔════╝██╔══██╗
+   ██║  ██║███████║   ██║   ███████║    ██║     ███████║ ╚████╔╝ █████╗  ██████╔╝
+   ██║  ██║██╔══██║   ██║   ██╔══██║    ██║     ██╔══██║  ╚██╔╝  ██╔══╝  ██╔══██╗
+   ██████╔╝██║  ██║   ██║   ██║  ██║    ███████╗██║  ██║   ██║   ███████╗██║  ██║
+   ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝    ╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝╚═╝  ╚═╝
+   分级词云诊断 · Interactive Word Cloud
+   ========================================================= */
+
+'use strict';
+
+/* =====================================================
+   一、高阶词库定义
+   ===================================================== */
+const ADVANCED_WORDS = {
+  peel:   { zh: '削皮',     img: 'peel vegetable' },
+  chop:   { zh: '剁碎',     img: 'chop knife cooking' },
+  slice:  { zh: '切片',     img: 'slice food knife' },
+  crack:  { zh: '打碎鸡蛋', img: 'crack egg' },
+  mix:    { zh: '混合',     img: 'mixing bowl cooking' },
+  beat:   { zh: '打散蛋液', img: 'beat egg whisk' },
+  stir:   { zh: '搅拌',     img: 'stir pot cooking' },
+  pour:   { zh: '倒液体',   img: 'pour liquid cooking' },
+  add:    { zh: '添加食材', img: 'add ingredient cooking' },
+  boil:   { zh: '水煮',     img: 'boiling water pot' },
+  fry:    { zh: '煎炸',     img: 'frying pan cooking' },
+  steam:  { zh: '蒸',       img: 'steam food cooking' },
+  bake:   { zh: '烘烤',     img: 'baking oven bread' },
+  roast:  { zh: '烤肉',     img: 'roast meat oven' },
+  simmer: { zh: '小火慢炖', img: 'simmer pot stew' },
+  salt:   { zh: '加盐',     img: 'salt food seasoning' },
+  season: { zh: '调味',     img: 'seasoning spices food' },
+  spread: { zh: '涂抹',     img: 'spread butter toast' },
+  cover:  { zh: '盖锅盖',   img: 'cover pot lid' },
+  heat:   { zh: '加热',     img: 'heat pan stove' },
+  cool:   { zh: '放凉',     img: 'cool food plate' },
+  serve:  { zh: '装盘上菜', img: 'serve dish plating' },
+};
+
+/* 演示模式随机词库（基础词用） */
+const DEMO_WORDS = ['cook','cut','wash','eat','taste','make','put','take','use','turn','get','set','keep','hold','press'];
+
+/* =====================================================
+   二、判断当前模式（教师 or 学生）
+   ===================================================== */
+const IS_STUDENT = new URLSearchParams(location.search).get('mode') === 'student';
+
+/* =====================================================
+   三、状态管理
+   ===================================================== */
+let state = {
+  words: {},           // { word: count } 词频映射
+  timer: { running: false, endAt: 0, secondsLeft: 0 },
+  advancedVisible: false, // 是否已揭示高阶词
+  demoMode: true,      // 是否演示模式
+  firebaseReady: false,
+};
+
+let timerInterval = null;     // 本地倒计时 interval
+let cloudWords = [];          // 当前词云 DOM 元素列表
+let placedRects = [];         // 碰撞检测用矩形列表
+let hiddenCanvas = null;      // 测量文字宽度用隐藏 canvas
+
+/* =====================================================
+   四、DOM 引用
+   ===================================================== */
+const $ = id => document.getElementById(id);
+const cloudCanvas = $('cloud-canvas');
+const hoverCard   = $('hover-card');
+const cardWord    = $('card-word');
+const cardMeaning = $('card-meaning');
+const cardImg     = $('card-img');
+const cardSkeleton= $('card-skeleton');
+const cardSpeakBtn= $('card-speak-btn');
+const countdownEl = $('countdown-display');
+const demoBanner  = $('demo-banner');
+const btnStart    = $('btn-start');
+const btnReveal   = $('btn-reveal');
+const btnClear    = $('btn-clear');
+const btnConfig   = $('btn-config');
+const configModal = $('config-modal');
+const teacherBar  = $('teacher-bar');
+const toolTitle   = $('tool-title');
+const studentView = $('student-view');
+const studentTimer= $('student-timer');
+const studentStatus=$('student-status');
+const wordInput   = $('word-input');
+const submitBtn   = $('submit-btn');
+const submittedTags=$('submitted-tags');
+const dupWarning  = $('dup-warning');
+const timeUpOverlay=$('time-up-overlay');
+const qrPanel     = $('qr-panel');
+const qrCanvas    = $('qr-canvas');
+const qrUrlText   = $('qr-url-text');
+const qrNoUrl     = $('qr-no-url');
+
+/* =====================================================
+   五、工具函数
+   ===================================================== */
+
+/** 单词 hash，用于错开浮动动画相位 */
+function wordHash(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+/** 线性映射 */
+function lerp(v, inMin, inMax, outMin, outMax) {
+  const t = Math.max(0, Math.min(1, (v - inMin) / (inMax - inMin)));
+  return outMin + t * (outMax - outMin);
+}
+
+/** 用隐藏 canvas 测量文字渲染宽度 */
+function measureTextWidth(text, fontSize, fontFamily) {
+  if (!hiddenCanvas) { hiddenCanvas = document.createElement('canvas'); }
+  const ctx = hiddenCanvas.getContext('2d');
+  ctx.font = `900 ${fontSize}px '${fontFamily}'`;
+  return ctx.measureText(text).width;
+}
+
+/** 矩形碰撞检测，留 10px 间距 */
+function rectsOverlap(a, b) {
+  const pad = 10;
+  return !(a.x + a.w + pad < b.x || b.x + b.w + pad < a.x ||
+           a.y + a.h + pad < b.y || b.y + b.h + pad < a.y);
+}
+
+/** 显示倒计时秒数 */
+function formatSeconds(s) {
+  if (s <= 0) return '0';
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return m > 0 ? `${m}:${String(sec).padStart(2,'0')}` : String(sec);
+}
+
+/* =====================================================
+   六、精简 QR 码生成引擎（纯 JS，字节模式，版本 1~10 自动选择）
+   本实现参考 QR 规范 ISO/IEC 18004，仅实现生成展示所需的最小子集
+   ===================================================== */
+const QRGen = (() => {
+  /* --- 字节模式编码 --- */
+  function encodeBytes(data) {
+    /* 将字符串转 UTF-8 字节数组 */
+    const bytes = [];
+    for (let i = 0; i < data.length; i++) {
+      const c = data.charCodeAt(i);
+      if (c < 0x80) { bytes.push(c); }
+      else if (c < 0x800) { bytes.push(0xC0|(c>>6), 0x80|(c&0x3F)); }
+      else { bytes.push(0xE0|(c>>12), 0x80|((c>>6)&0x3F), 0x80|(c&0x3F)); }
+    }
+    return bytes;
+  }
+
+  /* --- GF(256) 伽罗华域运算 --- */
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  (() => {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x; GF_LOG[x] = i;
+      x = x << 1; if (x & 0x100) x ^= 0x11D;
+    }
+    for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  })();
+  const gfMul = (a, b) => a === 0 || b === 0 ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  const gfPoly = (deg) => {
+    let p = [1];
+    for (let i = 0; i < deg; i++) {
+      const q = [1, GF_EXP[i]];
+      const r = new Uint8Array(p.length + 1);
+      for (let a = 0; a < p.length; a++) for (let b = 0; b < q.length; b++)
+        r[a + b] ^= gfMul(p[a], q[b]);
+      p = Array.from(r);
+    }
+    return p;
+  };
+
+  /* --- 版本信息表（EC Level M，仅常用版本） --- */
+  const VERSION_INFO = {
+    1:  { size: 21,  ecBlocks: [[1,19,7]]  },
+    2:  { size: 25,  ecBlocks: [[1,34,10]] },
+    3:  { size: 29,  ecBlocks: [[1,55,15]] },
+    4:  { size: 33,  ecBlocks: [[2,40,20]] },
+    5:  { size: 37,  ecBlocks: [[2,64,26]] },
+    6:  { size: 41,  ecBlocks: [[4,36,18]] },
+    7:  { size: 45,  ecBlocks: [[4,56,28]] },
+    8:  { size: 49,  ecBlocks: [[4,68,24]] }, // EC level M
+    9:  { size: 53,  ecBlocks: [[5,69,30]] },
+    10: { size: 57,  ecBlocks: [[5,80,34]] },
+  };
+
+  /* 选择最小能容纳数据的版本 */
+  function pickVersion(byteLen) {
+    /* EC Level M 各版本字节容量 */
+    const caps = [0,16,28,44,64,86,108,124,154,182,216];
+    for (let v = 1; v <= 10; v++) { if (caps[v] >= byteLen) return v; }
+    return null;
+  }
+
+  /* --- Reed-Solomon 纠错码生成 --- */
+  function rsEncode(data, ecCount) {
+    const gen = gfPoly(ecCount);
+    let msg = [...data, ...new Array(ecCount).fill(0)];
+    for (let i = 0; i < data.length; i++) {
+      const c = msg[i];
+      if (c !== 0) for (let j = 1; j < gen.length; j++)
+        msg[i + j] ^= gfMul(gen[j], c);
+    }
+    return msg.slice(data.length);
+  }
+
+  /* --- 在矩阵中设置功能区域 --- */
+  function placeFinderPattern(mat, r, c, n) {
+    for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+      const row = r + dr, col = c + dc;
+      if (row < 0 || col < 0 || row >= n || col >= n) continue;
+      const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+      const inInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+      const onBorder= (dr===0||dr===6) && dc>=0 && dc<=6 || (dc===0||dc===6) && dr>=0 && dr<=6;
+      mat[row][col] = (inInner || onBorder) ? 1 : 0;
+    }
+  }
+
+  function placeAlignPattern(mat, r, c) {
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+      const inOuter= Math.abs(dr)===2 || Math.abs(dc)===2;
+      const inCenter= dr===0 && dc===0;
+      mat[r+dr][c+dc] = (inOuter||inCenter) ? 1 : 0;
+    }
+  }
+
+  /* 对齐图案位置表（版本 2+ 有） */
+  const ALIGN_POS = {2:[6,18],3:[6,22],4:[6,26],5:[6,30],6:[6,34],7:[6,22,38],
+    8:[6,24,42],9:[6,26,46],10:[6,28,50]};
+
+  /* --- 数据遮罩 mask 0: (row+col) % 2 == 0 --- */
+  const MASK_FN = (r, c) => (r + c) % 2 === 0;
+
+  /* --- 格式信息（EC Level M + Mask 0） --- */
+  const FORMAT_BITS_M0 = [1,0,1,1,0,1,1,1,1,0,0,0,1,0,0];
+
+  function setFormatBits(mat, n) {
+    const bits = FORMAT_BITS_M0;
+    /* 水平条带 */
+    for (let i = 0; i < 6; i++) mat[8][i] = bits[i];
+    mat[8][7] = bits[6]; mat[8][8] = bits[7]; mat[8][n-8] = bits[7];
+    for (let i = 0; i < 7; i++) mat[8][n-7+i] = bits[8+i];
+    /* 垂直条带 */
+    for (let i = 0; i < 6; i++) mat[i][8] = bits[14-i];
+    mat[7][8] = bits[8]; mat[8][8] = bits[7];
+    for (let i = 0; i < 7; i++) mat[n-7+i][8] = bits[i];
+  }
+
+  /* --- 主生成函数，返回 0/1 矩阵 --- */
+  function generate(text) {
+    const bytes = encodeBytes(text);
+    const version = pickVersion(bytes.length);
+    if (!version) return null;
+
+    const info = VERSION_INFO[version];
+    const n = info.size;
+    const mat = Array.from({length:n}, ()=> new Int8Array(n).fill(-1));
+    const reserved = Array.from({length:n}, ()=> new Uint8Array(n)); // 功能区标记
+
+    /* 放置查找图案（三角） */
+    [[0,0],[0,n-7],[n-7,0]].forEach(([r,c]) => {
+      placeFinderPattern(mat,r,c,n);
+      for(let dr=-1;dr<=7;dr++) for(let dc=-1;dc<=7;dc++) {
+        const rr=r+dr,cc=c+dc;
+        if(rr>=0&&cc>=0&&rr<n&&cc<n) reserved[rr][cc]=1;
+      }
+    });
+
+    /* 时序图案 */
+    for (let i = 8; i < n-8; i++) {
+      mat[6][i] = mat[i][6] = i%2===0?1:0;
+      reserved[6][i] = reserved[i][6] = 1;
+    }
+
+    /* 对齐图案 */
+    if (version >= 2) {
+      const ap = ALIGN_POS[version];
+      for (let ai = 0; ai < ap.length; ai++) for (let aj = 0; aj < ap.length; aj++) {
+        const ar = ap[ai], ac = ap[aj];
+        if (reserved[ar][ac]) continue;
+        placeAlignPattern(mat, ar, ac);
+        for (let dr=-2;dr<=2;dr++) for(let dc=-2;dc<=2;dc++) reserved[ar+dr][ac+dc]=1;
+      }
+    }
+
+    /* 暗模块 */
+    mat[n-8][8] = 1; reserved[n-8][8] = 1;
+
+    /* 格式区预留 */
+    for(let i=0;i<9;i++) { reserved[8][i]=1; reserved[i][8]=1; }
+    for(let i=0;i<8;i++) { reserved[8][n-1-i]=1; reserved[n-8+i][8]=1; }
+
+    /* --- 组织数据码字 --- */
+    const [numBlocks, dataPerBlock, ecPerBlock] = info.ecBlocks[0];
+    /* 构建数据位流 */
+    const modeCCLen = 8; // 字节模式字符计数位数（版本1-9为8位）
+    const dataBits = [0,1,0,0]; // 模式指示符（字节模式 = 0100）
+    /* 字符计数 */
+    for(let i=7;i>=0;i--) dataBits.push((bytes.length>>i)&1);
+    /* 数据字节 */
+    for(const b of bytes) for(let i=7;i>=0;i--) dataBits.push((b>>i)&1);
+    /* 终止符 */
+    for(let i=0;i<4;i++) dataBits.push(0);
+    /* 补全到字节边界 */
+    while(dataBits.length%8) dataBits.push(0);
+    /* 填充码字 */
+    const totalDataCW = numBlocks * dataPerBlock;
+    const pad = [0xEC,0x11];
+    let pi=0;
+    while(dataBits.length < totalDataCW*8) {
+      for(let i=7;i>=0;i--) dataBits.push((pad[pi%2]>>i)&1);
+      pi++;
+    }
+    /* 字节数组 */
+    const dataBytes = [];
+    for(let i=0;i<dataBits.length;i+=8) {
+      let b=0; for(let j=0;j<8;j++) b=(b<<1)|dataBits[i+j]; dataBytes.push(b);
+    }
+
+    /* 分块并计算 EC */
+    const blocks=[], ecBlocks2=[];
+    for(let b=0;b<numBlocks;b++) {
+      const chunk=dataBytes.slice(b*dataPerBlock,(b+1)*dataPerBlock);
+      blocks.push(chunk);
+      ecBlocks2.push(rsEncode(chunk,ecPerBlock));
+    }
+
+    /* 交织数据 */
+    const finalBytes=[];
+    for(let i=0;i<dataPerBlock;i++) for(const blk of blocks) finalBytes.push(blk[i]);
+    for(let i=0;i<ecPerBlock;i++) for(const ec of ecBlocks2) finalBytes.push(ec[i]);
+
+    /* 转位流 */
+    const finalBits=[];
+    for(const b of finalBytes) for(let i=7;i>=0;i--) finalBits.push((b>>i)&1);
+
+    /* --- 放置数据位（蛇形扫描） --- */
+    let bitIdx=0;
+    let up=true;
+    for(let col=n-1;col>=0;col-=2) {
+      if(col===6) col=5; // 跳过时序列
+      for(let rowOffset=0;rowOffset<n;rowOffset++) {
+        const row=up?(n-1-rowOffset):rowOffset;
+        for(let delta=0;delta<=1;delta++) {
+          const c=col-delta;
+          if(c<0||reserved[row][c]) continue;
+          if(bitIdx<finalBits.length) mat[row][c]=finalBits[bitIdx++];
+          else mat[row][c]=0;
+        }
+      }
+      up=!up;
+    }
+
+    /* --- 应用遮罩 0 --- */
+    for(let r=0;r<n;r++) for(let c=0;c<n;c++) {
+      if(!reserved[r][c] && MASK_FN(r,c)) mat[r][c]^=1;
+    }
+
+    /* --- 写入格式信息 --- */
+    setFormatBits(mat,n);
+
+    return { matrix: mat, size: n };
+  }
+
+  return { generate };
+})();
+
+/* =====================================================
+   七、QR 码绘制
+   ===================================================== */
+function getStudentUrl() {
+  if (location.protocol === 'file:') return null;
+  if (!location.host || location.host === '') return null;
+  return location.origin + location.pathname + '?mode=student';
+}
+
+function drawQRCode() {
+  const url = getStudentUrl();
+  if (!url) {
+    /* 无法生成，显示文字提示 */
+    qrCanvas.style.display = 'none';
+    qrNoUrl.style.display = 'block';
+    qrNoUrl.textContent = '请将文件部署到服务器后使用，或在地址栏末尾加 ?mode=student';
+    return;
+  }
+  try {
+    const qr = QRGen.generate(url);
+    if (!qr) { qrNoUrl.textContent = 'URL 过长，无法生成二维码'; qrCanvas.style.display='none'; qrNoUrl.style.display='block'; return; }
+    const { matrix, size } = qr;
+    const MOD = 3; // 每模块 3px
+    const QUIET = 4; // 静默区 4 模块
+    const total = (size + QUIET * 2) * MOD;
+    qrCanvas.width = total;
+    qrCanvas.height = total;
+    const ctx = qrCanvas.getContext('2d');
+    /* 背景 */
+    ctx.fillStyle = '#07090f';
+    ctx.fillRect(0, 0, total, total);
+    /* 绘制模块 */
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (matrix[r][c] === 1) {
+          ctx.fillStyle = '#F0B429'; // 金色模块
+          ctx.fillRect((c + QUIET) * MOD, (r + QUIET) * MOD, MOD, MOD);
+        }
+      }
+    }
+    qrUrlText.textContent = url;
+    qrCanvas.style.display = 'block';
+    qrNoUrl.style.display = 'none';
+  } catch(e) {
+    console.error('QR 生成失败', e);
+    qrNoUrl.textContent = '二维码生成失败';
+    qrCanvas.style.display='none'; qrNoUrl.style.display='block';
+  }
+}
+
+/* =====================================================
+   八、词云布局引擎
+   ===================================================== */
+function isAdvanced(word) {
+  return word.toLowerCase() in ADVANCED_WORDS;
+}
+
+/** 计算词云字号 */
+function calcFontSize(word, freq, minFreq, maxFreq) {
+  const adv = isAdvanced(word);
+  const baseMin = 36, baseMax = 60;
+  let size = minFreq === maxFreq ? baseMin : lerp(freq, minFreq, maxFreq, baseMin, baseMax);
+  if (adv) size *= 1.4;
+  return Math.round(size);
+}
+
+/** 词云重新布局（全量重绘） */
+function relayoutCloud() {
+  /* 清空现有词 */
+  cloudCanvas.innerHTML = '';
+  cloudWords = [];
+  placedRects = [];
+
+  const words = Object.entries(state.words);
+  if (words.length === 0) return;
+
+  const W = window.innerWidth;
+  const H = window.innerHeight - 72; // 减去控制栏高度
+  const minFreq = Math.min(...words.map(([,f])=>f));
+  const maxFreq = Math.max(...words.map(([,f])=>f));
+
+  /* 高阶词排前（优先放置中心），基础词排后 */
+  words.sort(([wa],[wb]) => {
+    const aa = isAdvanced(wa), ab = isAdvanced(wb);
+    if (aa && !ab) return -1; if (!aa && ab) return 1; return 0;
+  });
+
+  words.forEach(([word, freq]) => {
+    const adv = isAdvanced(word);
+    const fontSize = calcFontSize(word, freq, minFreq, maxFreq);
+    const textW = measureTextWidth(word, fontSize, 'Noto Serif SC') + 8;
+    const textH = fontSize * 1.2;
+    const hash = wordHash(word);
+    const floatIdx = hash % 5;
+    const floatDur = 3.5 + (hash % 20) * 0.15;
+    const floatDelay = -(hash % 40) * 0.1;
+
+    /* 找无碰撞位置，尝试 80 次 */
+    let placed = false;
+    let px = 0, py = 0;
+
+    for (let attempt = 0; attempt < 80; attempt++) {
+      let rx, ry;
+      if (adv) {
+        /* 高阶词：中心区域 30%~70% */
+        rx = W * (0.30 + Math.random() * 0.40);
+        ry = H * (0.25 + Math.random() * 0.50);
+      } else {
+        /* 基础词：外围 */
+        const zone = hash % 4;
+        if (zone === 0)      { rx = Math.random() * W * 0.25; ry = Math.random() * H; }
+        else if (zone === 1) { rx = W * 0.75 + Math.random() * W * 0.25; ry = Math.random() * H; }
+        else if (zone === 2) { rx = Math.random() * W; ry = Math.random() * H * 0.20; }
+        else                 { rx = Math.random() * W; ry = H * 0.80 + Math.random() * H * 0.20; }
+      }
+      /* 防止超出边界 */
+      rx = Math.max(4, Math.min(W - textW - 4, rx));
+      ry = Math.max(4, Math.min(H - textH - 4, ry));
+      const candidate = { x: rx, y: ry, w: textW, h: textH };
+      if (!placedRects.some(r => rectsOverlap(r, candidate))) {
+        px = rx; py = ry;
+        placedRects.push(candidate);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      /* 兜底：随机扔一个位置 */
+      px = Math.random() * (W - textW);
+      py = Math.random() * (H - textH);
+    }
+
+    /* 创建词元素 */
+    const el = document.createElement('span');
+    el.className = `cloud-word ${adv ? 'advanced' : 'basic'}${adv && !state.advancedVisible ? ' hidden' : ''}`;
+    el.textContent = word;
+    el.style.left = `${px}px`;
+    el.style.top  = `${py}px`;
+    el.style.fontSize = `${fontSize}px`;
+    el.style.zIndex = adv ? 20 : 10;
+    if (adv) {
+      el.setAttribute('data-float', floatIdx);
+      el.style.setProperty('--float-dur', `${floatDur}s`);
+      el.style.setProperty('--float-delay', `${floatDelay}s`);
+      el.setAttribute('data-word', word);
+      /* 鼠标悬停显示卡片 */
+      el.addEventListener('mouseenter', e => showCard(word, e));
+      el.addEventListener('mouseleave', hideCard);
+      /* 添加粒子环绕效果 */
+      addParticles(el, fontSize);
+    }
+    cloudCanvas.appendChild(el);
+    cloudWords.push(el);
+  });
+}
+
+/** 在高阶词周围添加 3~5 个粒子 */
+function addParticles(wordEl, fontSize) {
+  const hash = wordHash(wordEl.textContent);
+  const count = 3 + hash % 3; // 3~5 个
+  const r = fontSize * 0.7 + 10; // 轨道半径
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement('span');
+    p.className = 'particle';
+    const angle = (360 / count) * i;
+    const dur = 2.5 + (hash + i * 37) % 20 * 0.15;
+    const delay = -(hash + i * 19) % 30 * 0.1;
+    p.style.setProperty('--orbit-r', `${r}px`);
+    p.style.setProperty('--start-angle', `${angle}deg`);
+    p.style.setProperty('--orbit-dur', `${dur}s`);
+    p.style.setProperty('--orbit-delay', `${delay}s`);
+    /* 粒子相对于词的中心 */
+    p.style.left = '50%';
+    p.style.top = '50%';
+    p.style.marginLeft = `-${r}px`;
+    p.style.marginTop = '-1.5px';
+    p.style.transformOrigin = `${r}px 1.5px`;
+    wordEl.style.position = 'absolute'; // 确保父元素定位
+    wordEl.appendChild(p);
+  }
+}
+
+/* =====================================================
+   九、揭示高阶词（交错飞入动画）
+   ===================================================== */
+function revealAdvancedWords() {
+  state.advancedVisible = true;
+  const advEls = Array.from(document.querySelectorAll('.cloud-word.advanced.hidden'));
+  advEls.forEach((el, i) => {
+    setTimeout(() => {
+      const rect = el.getBoundingClientRect();
+      /* 计算飞入起始偏移（从屏幕外随机方向飞入） */
+      const hash = wordHash(el.textContent);
+      const fx = (hash % 3 === 0 ? -1 : 1) * (100 + hash % 200);
+      const fy = (hash % 5 === 0 ? -1 : 1) * (50 + hash % 150);
+      el.style.setProperty('--fx', `${fx}px`);
+      el.style.setProperty('--fy', `${fy}px`);
+      el.classList.remove('hidden');
+      el.classList.add('fly-in-anim');
+      el.addEventListener('animationend', () => el.classList.remove('fly-in-anim'), { once: true });
+    }, i * 80);
+  });
+  btnReveal.textContent = '✨ 已显示';
+  btnReveal.classList.add('outline');
+}
+
+/* =====================================================
+   十、悬停卡片（教师端）
+   ===================================================== */
+let cardHideTimer = null;
+let currentCardWord = null;
+
+function showCard(word, e) {
+  if (IS_STUDENT) return;
+  const info = ADVANCED_WORDS[word.toLowerCase()];
+  if (!info) return;
+  clearTimeout(cardHideTimer);
+  if (currentCardWord === word && hoverCard.style.display !== 'none') return;
+  currentCardWord = word;
+
+  /* 填充内容 */
+  cardWord.textContent = word;
+  cardMeaning.textContent = info.zh;
+
+  /* 重置图片 */
+  cardImg.classList.remove('loaded');
+  cardImg.src = '';
+  cardSkeleton.style.display = 'block';
+
+  /* 懒加载图片 */
+  const imgUrl = `https://source.unsplash.com/320x180/?${encodeURIComponent(info.img)}`;
+  const tmpImg = new Image();
+  tmpImg.onload = () => {
+    cardImg.src = tmpImg.src;
+    setTimeout(() => {
+      cardImg.classList.add('loaded');
+      cardSkeleton.style.display = 'none';
+    }, 50);
+  };
+  tmpImg.onerror = () => { cardSkeleton.style.display = 'none'; };
+  tmpImg.src = imgUrl;
+
+  /* 定位卡片（避免超出屏幕） */
+  const cardW = 340, cardH = 300;
+  let cx = e.clientX + 20, cy = e.clientY + 10;
+  if (cx + cardW > window.innerWidth - 10) cx = e.clientX - cardW - 10;
+  if (cy + cardH > window.innerHeight - 80) cy = e.clientY - cardH - 10;
+  hoverCard.style.left = `${cx}px`;
+  hoverCard.style.top  = `${cy}px`;
+  hoverCard.style.display = 'flex';
+  /* 重置动画 */
+  hoverCard.style.animation = 'none';
+  hoverCard.offsetHeight; // 触发 reflow
+  hoverCard.style.animation = '';
+}
+
+function hideCard() {
+  cardHideTimer = setTimeout(() => {
+    hoverCard.style.display = 'none';
+    currentCardWord = null;
+  }, 300);
+}
+
+hoverCard.addEventListener('mouseenter', () => clearTimeout(cardHideTimer));
+hoverCard.addEventListener('mouseleave', hideCard);
+
+/* 朗读按钮 */
+cardSpeakBtn.addEventListener('click', () => {
+  const word = cardWord.textContent;
+  if (!word || !window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const utt = new SpeechSynthesisUtterance(word);
+  utt.lang = 'en-US';
+  utt.rate = 0.85;
+  /* 尝试选择男性声音 */
+  const voices = window.speechSynthesis.getVoices();
+  const preferred = voices.find(v =>
+    v.lang.startsWith('en') && (/male/i.test(v.name) || /David|Alex|Tom/i.test(v.name))
+  );
+  if (preferred) utt.voice = preferred;
+  window.speechSynthesis.speak(utt);
+});
+
+/* =====================================================
+   十一、Firebase 数据层 & 演示模式
+   ===================================================== */
+let db = null;
+let fbRef = null;
+
+/** 从 localStorage 读取 Firebase 配置 */
+function loadFBConfig() {
+  try { return JSON.parse(localStorage.getItem('wb_fb_config') || 'null'); }
+  catch { return null; }
+}
+
+/** 动态加载 Firebase SDK 并初始化 */
+async function initFirebase(cfg) {
+  if (!cfg || !cfg.databaseURL) return false;
+  try {
+    /* 动态 import Firebase 模块（CDN） */
+    const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
+    const { getDatabase, ref, onValue, set, get } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js');
+    window._fbSet = set; window._fbRef = ref; window._fbGet = get; window._fbOnValue = onValue;
+    const app = initializeApp(cfg);
+    db = getDatabase(app);
+    state.demoMode = false;
+    state.firebaseReady = true;
+    return true;
+  } catch(e) {
+    console.warn('Firebase 加载失败', e);
+    return false;
+  }
+}
+
+/** 写入词频 */
+function fbSetWord(word, count) {
+  if (!db) { /* 演示模式：直接更新内存 */ return; }
+  const r = window._fbRef(db, `words/${word}`);
+  window._fbSet(r, count);
+}
+
+/** 写入计时器状态 */
+function fbSetTimer(timerObj) {
+  if (!db) return;
+  const r = window._fbRef(db, 'timer');
+  window._fbSet(r, timerObj);
+}
+
+/** 监听所有数据变化（教师端和学生端都监听） */
+function listenFirebase() {
+  if (!db) return;
+  /* 监听词表 */
+  const wordsRef = window._fbRef(db, 'words');
+  window._fbOnValue(wordsRef, snap => {
+    const data = snap.val() || {};
+    state.words = data;
+    relayoutCloud();
+  });
+  /* 监听计时器 */
+  const timerRef = window._fbRef(db, 'timer');
+  window._fbOnValue(timerRef, snap => {
+    const data = snap.val() || {};
+    state.timer = { ...state.timer, ...data };
+    applyTimerState();
+  });
+}
+
+/* =====================================================
+   十二、计时器逻辑
+   ===================================================== */
+const TIMER_DURATION = 60;
+
+function startTimer() {
+  const endAt = Date.now() + TIMER_DURATION * 1000;
+  state.timer = { running: true, endAt, secondsLeft: TIMER_DURATION };
+  fbSetTimer(state.timer);
+  if (state.demoMode) applyTimerState();
+  btnStart.disabled = true;
+}
+
+function applyTimerState() {
+  clearInterval(timerInterval);
+  if (!state.timer.running) {
+    updateTimerDisplay(state.timer.secondsLeft || 0);
+    return;
+  }
+  /* 启动本地倒计时 tick */
+  function tick() {
+    const left = Math.max(0, Math.round((state.timer.endAt - Date.now()) / 1000));
+    state.timer.secondsLeft = left;
+    updateTimerDisplay(left);
+    if (left <= 0) {
+      clearInterval(timerInterval);
+      state.timer.running = false;
+      onTimerEnd();
+    }
+  }
+  tick();
+  timerInterval = setInterval(tick, 500);
+}
+
+function updateTimerDisplay(seconds) {
+  const txt = seconds > 0 ? formatSeconds(seconds) : '--';
+  if (IS_STUDENT) {
+    studentTimer.textContent = txt;
+    studentTimer.classList.toggle('urgent', seconds > 0 && seconds <= 10);
+    if (!state.timer.running && seconds <= 0) {
+      studentStatus.textContent = '计时未开始，请等待老师启动';
+    } else {
+      studentStatus.textContent = '';
+    }
+  } else {
+    countdownEl.textContent = txt;
+    countdownEl.classList.toggle('urgent', seconds > 0 && seconds <= 10);
+  }
+}
+
+function onTimerEnd() {
+  updateTimerDisplay(0);
+  if (IS_STUDENT) {
+    /* 学生端：锁定输入，显示全屏遮罩 */
+    wordInput.disabled = true;
+    submitBtn.disabled = true;
+    timeUpOverlay.classList.add('active');
+  }
+}
+
+/* =====================================================
+   十三、清空操作
+   ===================================================== */
+function clearAll() {
+  if (!confirm('确定要清空所有词并重置计时器吗？')) return;
+  clearInterval(timerInterval);
+  state.words = {};
+  state.timer = { running: false, endAt: 0, secondsLeft: 0 };
+  state.advancedVisible = false;
+  btnStart.disabled = false;
+  btnReveal.textContent = '✨ 揭示高阶词';
+  btnReveal.classList.remove('outline');
+  countdownEl.textContent = '--';
+  countdownEl.classList.remove('urgent');
+  relayoutCloud();
+  if (db) {
+    window._fbSet(window._fbRef(db, 'words'), {});
+    window._fbSet(window._fbRef(db, 'timer'), { running: false, endAt: 0, secondsLeft: 0 });
+  }
+}
+
+/* =====================================================
+   十四、学生端提交词
+   ===================================================== */
+const submittedSet = new Set(); // 本设备本次已提交的词
+
+function submitWord() {
+  if (!state.timer.running) {
+    studentStatus.textContent = '计时未开始，请等待老师启动';
+    return;
+  }
+  const raw = wordInput.value.trim().toLowerCase();
+  if (!raw) return;
+  if (!/^[a-z]+$/.test(raw)) { studentStatus.textContent = '请输入英文单词'; return; }
+
+  if (submittedSet.has(raw)) {
+    /* 已提交过 */
+    dupWarning.classList.add('show');
+    setTimeout(() => dupWarning.classList.remove('show'), 1500);
+    wordInput.select();
+    return;
+  }
+  submittedSet.add(raw);
+  wordInput.value = '';
+  studentStatus.textContent = '';
+
+  /* 更新词频 */
+  const newCount = (state.words[raw] || 0) + 1;
+  if (state.demoMode) {
+    state.words[raw] = newCount;
+    relayoutCloud();
+  } else {
+    fbSetWord(raw, newCount);
+  }
+
+  /* 添加胶囊标签 */
+  const pill = document.createElement('div');
+  pill.className = 'tag-pill';
+  pill.textContent = raw;
+  submittedTags.appendChild(pill);
+}
+
+wordInput.addEventListener('keydown', e => { if (e.key === 'Enter') submitWord(); });
+submitBtn.addEventListener('click', submitWord);
+
+/* =====================================================
+   十五、Firebase 配置弹窗
+   ===================================================== */
+const cfgFields = ['apiKey','authDomain','databaseURL','projectId','storageBucket','messagingSenderId','appId'];
+
+function openConfigModal() {
+  const cfg = loadFBConfig() || {};
+  cfgFields.forEach(k => { const el = $('cfg-'+k); if(el) el.value = cfg[k] || ''; });
+  configModal.classList.add('open');
+}
+function closeConfigModal() { configModal.classList.remove('open'); }
+
+btnConfig.addEventListener('click', openConfigModal);
+$('cfg-cancel').addEventListener('click', closeConfigModal);
+$('cfg-save').addEventListener('click', () => {
+  const cfg = {};
+  cfgFields.forEach(k => { cfg[k] = $('cfg-'+k).value.trim(); });
+  if (!cfg.databaseURL) { alert('请至少填写 databaseURL'); return; }
+  localStorage.setItem('wb_fb_config', JSON.stringify(cfg));
+  location.reload();
+});
+
+/* =====================================================
+   十六、教师端控制按钮绑定
+   ===================================================== */
+btnStart.addEventListener('click', startTimer);
+btnReveal.addEventListener('click', revealAdvancedWords);
+btnClear.addEventListener('click', clearAll);
+
+/* 演示模式：按 D 键随机添加演示词 */
+document.addEventListener('keydown', e => {
+  if (!state.demoMode || IS_STUDENT) return;
+  if (e.key === 'd' || e.key === 'D') {
+    const pool = [...DEMO_WORDS, ...Object.keys(ADVANCED_WORDS)];
+    const word = pool[Math.floor(Math.random() * pool.length)];
+    state.words[word] = (state.words[word] || 0) + 1;
+    relayoutCloud();
+  }
+});
+
+/* =====================================================
+   十七、窗口 resize 时重新布局
+   ===================================================== */
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(relayoutCloud, 300);
+});
+
+/* =====================================================
+   十八、初始化入口
+   ===================================================== */
+async function init() {
+  if (IS_STUDENT) {
+    /* ---- 学生端初始化 ---- */
+    /* 隐藏教师端元素 */
+    cloudCanvas.style.display   = 'none';
+    teacherBar.style.display    = 'none';
+    toolTitle.style.display     = 'none';
+    countdownEl.style.display   = 'none';
+    qrPanel.style.display       = 'none';
+    hoverCard.style.display     = 'none';
+    demoBanner.style.display    = 'none';
+    /* 显示学生端 */
+    studentView.classList.add('active');
+    updateTimerDisplay(0);
+
+    /* 尝试连接 Firebase */
+    const cfg = loadFBConfig();
+    if (cfg && await initFirebase(cfg)) {
+      /* 监听计时器和词云（学生端只需要计时器状态） */
+      const timerRef = window._fbRef(db, 'timer');
+      window._fbOnValue(timerRef, snap => {
+        const data = snap.val() || {};
+        state.timer = { ...state.timer, ...data };
+        applyTimerState();
+      });
+    } else {
+      /* 演示模式下学生端也能运行（数据共享在内存） */
+      state.demoMode = true;
+    }
+  } else {
+    /* ---- 教师端初始化 ---- */
+    studentView.style.display = 'none';
+
+    /* 绘制 QR 码 */
+    drawQRCode();
+
+    /* 尝试连接 Firebase */
+    const cfg = loadFBConfig();
+    if (cfg && cfg.databaseURL) {
+      const ok = await initFirebase(cfg);
+      if (ok) {
+        listenFirebase();
+        demoBanner.style.display = 'none';
+      } else {
+        demoBanner.style.display = 'block';
+        state.demoMode = true;
+      }
+    } else {
+      demoBanner.style.display = 'block';
+      state.demoMode = true;
+    }
+
+    /* 演示模式：预加载若干词（让页面不空白） */
+    if (state.demoMode) {
+      const preload = ['cook','cut','wash','boil','fry','slice','chop','stir','add','mix','beat','pour'];
+      preload.forEach((w, i) => { state.words[w] = Math.max(1, 5 - i); });
+      relayoutCloud();
+    }
+  }
+}
+
+/* 等待字体加载完成再初始化，确保文字测量准确 */
+document.fonts.ready.then(init);
+</script>
+</body>
+</html>
